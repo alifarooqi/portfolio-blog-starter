@@ -1,0 +1,274 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// Mirrors the accepted non-fatal console errors in smoke.spec.ts.
+const ACCEPTED_ERROR_PATTERNS = [
+  /Failed to load resource.*404/i,
+  /Refused to execute script from.*_vercel/i,
+];
+
+function collectUnexpectedConsoleErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() !== "error") return;
+    const text = msg.text();
+    if (ACCEPTED_ERROR_PATTERNS.some((re) => re.test(text))) return;
+    errors.push(`console.error: ${text}`);
+  });
+  return errors;
+}
+
+/** Put the row's vertical centre at the viewport's centre (the reading line). */
+async function scrollToRowCenter(page: Page, index: number) {
+  await page.evaluate((idx) => {
+    const row = document.querySelectorAll(".project-row")[idx] as HTMLElement | undefined;
+    if (!row) return;
+    const rect = row.getBoundingClientRect();
+    window.scrollTo(0, rect.top + window.scrollY - (window.innerHeight - rect.height) / 2);
+  }, index);
+  // Section's own `.section-active` transform transition lasts .3s; let it
+  // (and the observer-driven state) settle before measuring sticky geometry.
+  await page.waitForTimeout(400);
+}
+
+test.describe("projects scrollytelling", () => {
+  test("sticky stage tracks the project row at the reading line", async ({ page }) => {
+    const errors = collectUnexpectedConsoleErrors(page);
+    await page.goto("/");
+
+    await expect(page.locator("section#projects h2")).toHaveText("Projects");
+    await expect(page.locator(".project-row")).toHaveCount(3);
+    await expect(page.locator(".project-stage")).toBeVisible();
+    await expect(page.locator(".project-stage__dot")).toHaveCount(3);
+
+    // Every project is real, readable DOM — not canvas-only content.
+    await expect(page.locator(".project-row__title").nth(0)).toContainText("Example Project 1");
+    await expect(page.locator(".project-row__title").nth(1)).toContainText("Example Project 2");
+    await expect(page.locator(".project-row__title").nth(2)).toContainText("Example Project 3");
+    await expect(page.locator(".project-row__link").nth(0)).toHaveAttribute(
+      "href",
+      "https://example.com"
+    );
+    await expect(page.locator(".project-row").nth(1).locator(".project-row__link")).toHaveCount(2);
+
+    // Row 1 and row 2 both sit under the pinned stage.
+    await scrollToRowCenter(page, 1);
+    await expect(page.locator(".project-story")).toHaveAttribute("data-active-index", "1");
+    await expect(page.locator(".project-row").nth(1)).toHaveClass(/is-active/);
+    await expect(page.locator(".project-stage__dot").nth(1)).toHaveAttribute(
+      "aria-current",
+      "true"
+    );
+    const stageTopAtRow1 = await page
+      .locator(".project-stage")
+      .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    await expect(page.locator(".project-stage")).toHaveCSS("position", "sticky");
+
+    await scrollToRowCenter(page, 2);
+    await expect(page.locator(".project-story")).toHaveAttribute("data-active-index", "2");
+    await expect(page.locator(".project-row").nth(2)).toHaveClass(/is-active/);
+    await expect(page.locator(".project-row").nth(1)).not.toHaveClass(/is-active/);
+    await expect(page.locator(".project-stage__dot").nth(2)).toHaveAttribute(
+      "aria-current",
+      "true"
+    );
+    await expect(page.locator(".project-stage__dot").nth(1)).not.toHaveAttribute(
+      "aria-current",
+      "true"
+    );
+    const stageTopAtRow2 = await page
+      .locator(".project-stage")
+      .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+
+    // Sticky: the stage stays pinned near the top while the page scrolls by
+    // hundreds of pixels. (Allow a few px for Section's -5px active shift.)
+    expect(stageTopAtRow2).toBeGreaterThan(40);
+    expect(stageTopAtRow2).toBeLessThan(180);
+    expect(Math.abs(stageTopAtRow2 - stageTopAtRow1)).toBeLessThanOrEqual(8);
+
+    // Active stage image has swapped to the third cover.
+    await expect(page.locator(".project-stage__image.is-active")).toHaveCount(1);
+    const activeImageSrc = await page
+      .locator(".project-stage__image.is-active")
+      .getAttribute("src");
+    expect(activeImageSrc).toContain("bg03");
+
+    expect(errors).toEqual([]);
+  });
+
+  test("chapter rail scrolls the chosen project to centre; fast scrolling is never trapped", async ({
+    page,
+  }) => {
+    const errors = collectUnexpectedConsoleErrors(page);
+    await page.goto("/");
+
+    const dots = page.locator(".project-stage__dot");
+    await expect(dots).toHaveCount(3);
+    await dots.nth(2).click();
+
+    await expect(page.locator(".project-story")).toHaveAttribute("data-active-index", "2");
+    await expect(dots.nth(2)).toHaveAttribute("aria-current", "true");
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const row = document.querySelectorAll(".project-row")[2] as HTMLElement;
+            const rect = row.getBoundingClientRect();
+            return Math.abs(rect.top + rect.height / 2 - window.innerHeight / 2);
+          }),
+        { timeout: 4000 }
+      )
+      .toBeLessThan(120);
+
+    // A fast wheel fling from the top must pass the whole Projects runway and
+    // reach the rest of the page (no wheel/touch interception, no per-project
+    // pinning).
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.mouse.move(640, 360);
+    await page.mouse.wheel(0, 6000);
+
+    const aboutTop = await page.evaluate(
+      () => document.getElementById("about")!.getBoundingClientRect().top + window.scrollY
+    );
+    await expect
+      .poll(async () => page.evaluate(() => window.scrollY), { timeout: 4000 })
+      .toBeGreaterThan(aboutTop);
+
+    expect(errors).toEqual([]);
+  });
+
+  test("flying object layer follows hero → projects → exit and unmounts off-home", async ({
+    page,
+  }) => {
+    const errors = collectUnexpectedConsoleErrors(page);
+    await page.goto("/");
+
+    const layer = page.locator(".fly-object-layer");
+    await expect(layer).toHaveCount(1);
+    await expect(layer).toHaveAttribute("data-phase", "hero", { timeout: 6000 });
+    await expect
+      .poll(async () =>
+        layer.locator("canvas").evaluate((el: HTMLCanvasElement) => el.width * el.height)
+      )
+      .toBeGreaterThan(0);
+
+    await scrollToRowCenter(page, 1);
+    await expect(layer).toHaveAttribute("data-phase", "project");
+
+    // Past the section's exit window the object has faded back into the shader.
+    const pastProjects = await page.evaluate(() => {
+      const section = document.getElementById("projects")!;
+      const rect = section.getBoundingClientRect();
+      return rect.bottom + window.scrollY - window.innerHeight * 0.15;
+    });
+    await page.evaluate((y) => window.scrollTo(0, y), pastProjects);
+    await expect(layer).toHaveAttribute("data-phase", "gone");
+
+    // Scrolling back up brings it back at the hero anchor.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(layer).toHaveAttribute("data-phase", "hero");
+
+    // The layer only exists on the home page.
+    await page.goto("/blog");
+    await expect(page.locator(".fly-object-layer")).toHaveCount(0);
+    await page.goto("/");
+    await expect(page.locator(".fly-object-layer")).toHaveAttribute("data-phase", "hero", {
+      timeout: 6000,
+    });
+
+    expect(errors).toEqual([]);
+  });
+
+  test("still works with WebGL unavailable (shader fallback, no object layer, full content)", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        type: string,
+        ...args: unknown[]
+      ) {
+        if (type === "webgl" || type === "webgl2" || type === "experimental-webgl") return null;
+        return (original as (...rest: unknown[]) => unknown).apply(this, [type, ...args]);
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    });
+
+    const errors = collectUnexpectedConsoleErrors(page);
+    await page.goto("/");
+
+    await expect(page.locator(".shader-background__fallback")).toHaveCount(1);
+    await expect(page.locator(".project-row")).toHaveCount(3);
+
+    await scrollToRowCenter(page, 1);
+    await expect(page.locator(".project-story")).toHaveAttribute("data-active-index", "1");
+    await expect(page.locator(".project-stage")).toBeVisible();
+    await expect(page.locator(".project-row").nth(1).locator(".project-row__title")).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("projects stacked fallback (mobile)", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("stacks complete project cards, no stage/object, no horizontal scroll", async ({ page }) => {
+    const errors = collectUnexpectedConsoleErrors(page);
+    await page.goto("/");
+
+    await expect(page.locator(".project-row")).toHaveCount(3);
+    await expect(page.locator(".project-stage")).toBeHidden();
+    await expect(page.locator(".fly-object-layer")).toHaveCount(0);
+
+    for (let i = 0; i < 3; i++) {
+      const row = page.locator(".project-row").nth(i);
+      await row.scrollIntoViewIfNeeded();
+      await expect(row.locator(".project-row__media")).toBeVisible();
+      await expect(row.locator(".project-row__title")).toBeVisible();
+      await expect(row.locator(".project-row__description")).toBeVisible();
+      if (i < 2) {
+        await expect(row.locator(".project-row__link").first()).toBeVisible();
+      }
+    }
+
+    const overflow = await page.evaluate(() => {
+      window.scrollTo(50, 0);
+      const x = window.scrollX;
+      window.scrollTo(0, 0);
+      return {
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        horizontalScroll: x,
+      };
+    });
+    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth + 1);
+    expect(overflow.horizontalScroll).toBe(0);
+
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("projects reduced-motion fallback", () => {
+  test.use({ contextOptions: { reducedMotion: "reduce" } });
+
+  test("renders every project inline with no sticky stage, object layer, or motion", async ({
+    page,
+  }) => {
+    const errors = collectUnexpectedConsoleErrors(page);
+    await page.goto("/");
+
+    await expect(page.locator(".fly-object-layer")).toHaveCount(0);
+    await expect(page.locator(".project-stage")).toBeHidden();
+    await expect(page.locator(".project-row__media").first()).toBeVisible();
+
+    await page.locator("#projects").scrollIntoViewIfNeeded();
+    await expect(page.locator(".project-row__title").nth(1)).toBeVisible();
+    await expect(page.locator(".project-row__description").nth(1)).toBeVisible();
+    await expect(page.locator(".project-row").nth(1).locator(".project-row__media")).toBeVisible();
+
+    // Still reachable after projects without any animation.
+    await page.locator("#contact").scrollIntoViewIfNeeded();
+    await expect(page.locator("section#contact h2")).toHaveText("Contact");
+    expect(errors).toEqual([]);
+  });
+});

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { SCENE_PALETTE } from "../scene/scenePalette";
+import { sceneVisual } from "../scene/sceneState";
 import "./ShaderBackground.scss";
 
 /**
@@ -35,39 +37,10 @@ type Uniforms = {
   uStarIntensity: WebGLUniformLocation | null;
   uAmbientFloor: WebGLUniformLocation | null;
   uAmbientRange: WebGLUniformLocation | null;
+  uObject: WebGLUniformLocation | null;
+  uObjectStrength: WebGLUniformLocation | null;
+  uObjectAccent: WebGLUniformLocation | null;
 };
-
-const PALETTE = {
-  light: {
-    a: [0.975, 0.978, 0.99], // paper
-    b: [0.9, 0.94, 0.985], // cool haze
-    c: [0.72, 0.82, 0.96], // soft brand-blue
-    d: [0.42, 0.72, 0.82], // muted teal
-    // Light mode keeps the airy feel: near-white watercolor planets and faint
-    // dust-star specks, never saturated dark balls punching holes in the page.
-    planetA: [0.88, 0.92, 0.99],
-    planetB: [0.97, 0.98, 1.0],
-    starColor: [0.72, 0.8, 0.92],
-    starIntensity: 0.14,
-    // Lift the ambient floor so the dark side reads as pale watercolor.
-    ambientFloor: 0.86,
-    ambientRange: 0.14,
-  },
-  dark: {
-    a: [0.04, 0.05, 0.08], // near-black blue
-    b: [0.06, 0.12, 0.25],
-    c: [0.12, 0.32, 0.62], // brand-blue tint
-    d: [0.05, 0.55, 0.65], // muted cyan
-    // Dark mode is the showcase: deep brand-blue gas giant, luminous bands.
-    planetA: [0.1, 0.24, 0.55],
-    planetB: [0.38, 0.6, 0.85],
-    starColor: [0.92, 0.96, 1.0],
-    starIntensity: 0.9,
-    // Dark theme: keep the original dramatic shading floor.
-    ambientFloor: 0.22,
-    ambientRange: 0.85,
-  },
-} as const;
 
 const FRAGMENT_SHADER = `
 precision highp float;
@@ -86,6 +59,9 @@ uniform vec3 uStarColor;
 uniform float uStarIntensity;
 uniform float uAmbientFloor;
 uniform float uAmbientRange;
+uniform vec2 uObject;
+uniform float uObjectStrength;
+uniform vec3 uObjectAccent;
 
 // 2D simplex noise — Ashima/Stefan Gustavson.
 vec3 permute(vec3 x){ return mod(((x*34.0)+1.0)*x, 289.0); }
@@ -185,6 +161,17 @@ void main(){
   col = mix(col, uColorC, mask2 * 0.85);
   col = mix(col, uColorD, mask3 * 0.4);
 
+  // --- Flying-object reaction -------------------------------------------
+  // The object layer writes its screen position + accent into sceneVisual.
+  // A soft accent bloom tints the nebula around it and the gas giant's rim,
+  // ring and halo pick up the active project's accent. Kept intentionally
+  // low-amplitude so text contrast over the background never depends on the
+  // object's state.
+  vec2 objDelta = (uv - uObject) * vec2(aspect, 1.0);
+  float objGlow = exp(-dot(objDelta, objDelta) * 11.0) * uObjectStrength;
+  col = mix(col, uObjectAccent, objGlow * 0.14);
+  col += uObjectAccent * objGlow * 0.05;
+
   // --- Starfield: two parallax depth layers, slow twinkle. ---
   vec2 sp = uv * vec2(aspect, 1.0) + m * 0.04 + vec2(0.0, -uScroll * 0.06);
   float stars = starLayer(sp, 22.0, 0.14, 0.10, uTime) * 0.9
@@ -212,10 +199,12 @@ void main(){
   float tG = iSphere(ro, rd, giantC, giantR);
   float tM = iSphere(ro, rd, moonC, moonR);
 
-  // Atmospheric halo behind the gas giant.
+  // Atmospheric halo behind the gas giant. Picks up the flying object's
+  // active-project accent while the object is on screen.
   vec3 tc = giantC - ro;
   float pd = length(tc - rd * dot(tc, rd));
-  col += uColorC * exp(-max(pd - giantR, 0.0) * 7.0) * 0.14;
+  vec3 haloCol = mix(uColorC, uObjectAccent, uObjectStrength * 0.55);
+  col += haloCol * exp(-max(pd - giantR, 0.0) * 7.0) * 0.14;
 
   // Gas giant — banded surface, Lambert + cyan rim. Drawn before the moon
   // and ring so they composite correctly on top when they pass in front.
@@ -228,7 +217,8 @@ void main(){
     vec3 gsurf = mix(uPlanetA, uPlanetB, smoothstep(-0.35, 0.35, band));
     gsurf *= 1.0 - 0.22 * smoothstep(0.55, 1.0, abs(gn.y)); // polar shading
     float fres = pow(1.0 - max(dot(gn, -rd), 0.0), 2.5);
-    col = gsurf * (uAmbientFloor + uAmbientRange * gdiff) + uColorD * fres * 0.38;
+    vec3 rimCol = mix(uColorD, uObjectAccent, uObjectStrength * 0.5);
+    col = gsurf * (uAmbientFloor + uAmbientRange * gdiff) + rimCol * fres * 0.38;
   }
 
   // Moon — only drawn when it is the nearest body (in front of the giant);
@@ -263,6 +253,7 @@ void main(){
                    * (1.0 - smoothstep(rOut - giantR * 0.3, rOut, rr));
         float ralpha = (0.28 + 0.5 * rb) * gap * edge;
         vec3 rcol = mix(uPlanetB, uColorD, 0.5 + 0.5 * rb);
+        rcol = mix(rcol, uObjectAccent, uObjectStrength * 0.35);
         col = mix(col, rcol, clamp(ralpha, 0.0, 0.75));
       }
     }
@@ -310,7 +301,11 @@ export default function ShaderBackground() {
     const onContextLost = () => setShowFallback(true);
 
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "high-performance" });
+    const gl = canvas.getContext("webgl2", {
+      antialias: false,
+      alpha: false,
+      powerPreference: "high-performance",
+    });
     if (!gl) {
       // WebGL2 unavailable — show the committed image fallback.
       setShowFallback(true);
@@ -344,11 +339,7 @@ export default function ShaderBackground() {
     // Full-screen triangle — covers clip space without a quad.
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 3, -1, -1, 3]),
-      gl.STATIC_DRAW,
-    );
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     const aPosition = gl.getAttribLocation(program, "aPosition");
     gl.enableVertexAttribArray(aPosition);
     gl.vertexAttribPointer(aPosition, 2, gl.FLOAT, false, 0, 0);
@@ -368,11 +359,16 @@ export default function ShaderBackground() {
       uStarIntensity: gl.getUniformLocation(program, "uStarIntensity"),
       uAmbientFloor: gl.getUniformLocation(program, "uAmbientFloor"),
       uAmbientRange: gl.getUniformLocation(program, "uAmbientRange"),
+      uObject: gl.getUniformLocation(program, "uObject"),
+      uObjectStrength: gl.getUniformLocation(program, "uObjectStrength"),
+      uObjectAccent: gl.getUniformLocation(program, "uObjectAccent"),
     };
 
     // --- Theme detection ---
     const getPalette = () =>
-      document.documentElement.classList.contains("dark") ? PALETTE.dark : PALETTE.light;
+      document.documentElement.classList.contains("dark")
+        ? SCENE_PALETTE.dark
+        : SCENE_PALETTE.light;
     const applyPalette = () => {
       const p = getPalette();
       gl.uniform3f(uniforms.uColorA, p.a[0], p.a[1], p.a[2]);
@@ -440,6 +436,16 @@ export default function ShaderBackground() {
       gl.uniform1f(uniforms.uTime, t);
       gl.uniform2f(uniforms.uMouse, mouse.x, mouse.y);
       gl.uniform1f(uniforms.uScroll, currentScroll);
+      // Read the object layer's live screen-space state (zero when the
+      // object layer is absent — non-home routes, touch / reduced motion).
+      gl.uniform2f(uniforms.uObject, sceneVisual.x, sceneVisual.y);
+      gl.uniform1f(uniforms.uObjectStrength, sceneVisual.strength);
+      gl.uniform3f(
+        uniforms.uObjectAccent,
+        sceneVisual.accent[0],
+        sceneVisual.accent[1],
+        sceneVisual.accent[2]
+      );
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
       if (!prefersReducedMotion) {

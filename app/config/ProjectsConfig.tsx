@@ -29,7 +29,7 @@ const ProjectsConfig: Project[] = [
     description: (
       <>
         Replace this with a short description. Lead with the <b>problem</b>, then the <b>tech</b>{" "}
-        you used, then the <b>outcome</b> if it&apos;s interesting.
+        you used, then the <b>outcome</b>, if it&apos;s interesting.
       </>
     ),
     links: [

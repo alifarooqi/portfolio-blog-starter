@@ -12,6 +12,7 @@ A Next.js App Router portfolio + blog starter. Animated single-page home, dynami
 ## Features
 
 - **Animated sections** powered by [motion](https://motion.dev) — staggered entrance, scroll-spy, magnetic buttons.
+- **Real-time WebGL scene + scroll-driven Projects** — a lazily loaded Three.js object travels from the hero to a sticky Projects stage, shifting its accent per project while the background shader reacts. No video or frame-sequence assets; mobile, reduced-motion and no-WebGL visitors get a complete stacked project list.
 - **Config-driven home page** — name, tagline, social, signature SVG, and metadata all live in `app/config/CommonConfig.ts`. Edit one file, the whole site updates.
 - **Blog backed by a content-addressed Medium snapshot** — `lib/medium-list.json` (index) + `lib/posts-data/<slug>.json` (per-post) are merged from the live RSS feed by a daily GitHub Action that hashes each item and only rewrites what changed. Older posts that age out of Medium's ~10-item RSS window stay in the snapshot forever.
 - **Dynamic Open Graph cards** — `app/og/route.tsx` renders a branded 1200×630 image per page and per blog post.
@@ -45,10 +46,10 @@ To use your own signature instead of the placeholder initials, set `CommonConfig
 
 Environment variables (see [`.env.example`](.env.example)):
 
-| Var                    | Required?  | Purpose                                                                                                  |
-| ---------------------- | ---------- | -------------------------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_SITE_URL` | Production | Canonical URL used in sitemap, OG tags, JSON-LD. Vercel preview auto-resolves via `VERCEL_URL` if unset. |
-| `NEXT_PUBLIC_GA_ID`    | Optional   | Google Analytics 4 measurement ID (e.g. `G-XXXXXXXXXX`). Empty disables analytics.                       |
+| Var                    | Required?  | Purpose                                                                                                                                                            |
+| ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `NEXT_PUBLIC_SITE_URL` | Production | Canonical URL used in sitemap, OG tags, JSON-LD. Vercel preview auto-resolves via `VERCEL_URL` if unset.                                                           |
+| `NEXT_PUBLIC_GA_ID`    | Optional   | Google Analytics 4 measurement ID (e.g. `G-XXXXXXXXXX`). Empty disables analytics.                                                                                 |
 | `MEDIUM_USERNAME`      | Optional   | Medium handle (no `@`) used by the refresh script (`refresh-medium-feed.yml` + skill). Empty disables refreshes. `/blog` reads from the snapshot, not the network. |
 
 Everything else lives in code under `app/config/`. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the schema-stability policy that keeps your fork forward-compatible.
@@ -64,7 +65,9 @@ app/
 │   ├── ReviewsConfig.ts        #   testimonials
 │   └── SectionConfig.ts        #   section registry (drives nav + headers)
 ├── components/
-│   ├── sections/               # One folder per home-page section
+│   ├── sections/               # One folder per home-page section (Projects = sticky stage + rows)
+│   ├── scene/                  # Three.js flying object, shared palette/state, flyPath math (+ test)
+│   ├── ShaderBackground/       # WebGL2 nebula/planet background (reacts to scene state)
 │   ├── Menu/                   # Radial nav, theme toggle, sound toggle
 │   ├── Section/                # forwardRef + scroll-spy wrapper
 │   ├── Footer/, Breadcrumb/, …
