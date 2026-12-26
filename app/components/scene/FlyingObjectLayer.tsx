@@ -8,7 +8,14 @@ import { getActiveProjectIndex, resetSceneVisual, sceneVisual } from "./sceneSta
 import "./FlyingObjectLayer.scss";
 
 /**
- * Desktop-only flying "orbital" object rendered with Three.js.
+ * Desktop-only flying "neural core" rendered with Three.js.
+ *
+ * A faceted low-poly core sits inside a sparse icosahedral synapse cage
+ * (glowing nodes + hairline links with travelling pulses), circled by two
+ * broken signal arcs with end tips. Active-project accents colour the core
+ * rim, cage nodes/edges, arcs, halo and the background constellation's
+ * accent. The object travels hero → Projects dock → fades into the shader;
+ * trajectory math lives in `flyPath.ts`.
  *
  * Progressive enhancement:
  *   - Mounts only on fine-pointer, ≥1024px viewports with no reduced-motion
@@ -24,7 +31,6 @@ import "./FlyingObjectLayer.scss";
  * Positions come from two zero-size DOM anchors:
  *   [data-fly-anchor="hero"]     — hero parking spot
  *   [data-fly-anchor="projects"] — sticky stage dock
- * and pure math in flyPath.ts (unit tested).
  */
 
 const SCENE_GATE_QUERY =
@@ -64,7 +70,7 @@ function scheduleIdle(callback: () => void): () => void {
   return () => window.clearTimeout(id);
 }
 
-const BODY_VERTEX = /* glsl */ `
+const CORE_VERTEX = /* glsl */ `
   varying vec3 vNormal;
   varying vec3 vViewPosition;
   varying vec3 vObjPosition;
@@ -78,10 +84,10 @@ const BODY_VERTEX = /* glsl */ `
   }
 `;
 
-// Faceted, low-poly orbital body. Flat face normals come from the
+// Faceted, low-poly synaptic core. Flat face normals come from the
 // non-indexed geometry; color follows the shared light/dark scene palette and
 // picks up the active project's accent in bands + fresnel rim.
-const BODY_FRAGMENT = /* glsl */ `
+const CORE_FRAGMENT = /* glsl */ `
   uniform vec3 uBase;
   uniform vec3 uHighlight;
   uniform vec3 uRim;
@@ -103,19 +109,94 @@ const BODY_FRAGMENT = /* glsl */ `
     float bounce = max(dot(N, fill), 0.0);
     float fres = pow(1.0 - max(dot(N, V), 0.0), 2.4);
 
-    // Slow-moving bands across the body so the accent reads as a material
-    // shift, not a hard color swap.
-    float band = 0.5 + 0.5 * sin(vObjPosition.y * 5.0 + vObjPosition.x * 2.4 + uTime * 0.22);
+    // Slow-moving bands + a few synapse-like veins across the body so the
+    // accent reads as a material shift, not a hard color swap.
+    float band = 0.5 + 0.5 * sin(vObjPosition.y * 7.0 + vObjPosition.x * 3.4 + uTime * 0.22);
+    float vein = pow(
+      0.5 + 0.5 * sin(vObjPosition.x * 6.2 + vObjPosition.z * 7.1 - uTime * 0.55),
+      8.0
+    );
     vec3 base = mix(uBase, uHighlight, clamp(diff * 0.82 + bounce * 0.18, 0.0, 1.0));
-    base = mix(base, uAccent, mix(0.07, 0.27, band) * uAccentMix);
+    base = mix(base, uAccent, mix(0.07, 0.26, band) * uAccentMix);
 
-    vec3 col = base + uRim * fres * 0.5 + uAccent * fres * 0.42;
+    vec3 col = base + uRim * fres * 0.5 + uAccent * fres * (0.36 + 0.22 * vein);
     gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
   }
 `;
 
-const RING_VERTEX = /* glsl */ `
+// Synapse links: per-edge phase + a pulse that races along vT from node to node.
+const EDGE_VERTEX = /* glsl */ `
+  attribute float aT;
+  attribute float aPhase;
+
+  varying float vT;
+  varying float vPhase;
+
+  void main() {
+    vT = aT;
+    vPhase = aPhase;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const EDGE_FRAGMENT = /* glsl */ `
+  uniform vec3 uColor;
+  uniform vec3 uGlow;
+  uniform float uTime;
+  uniform float uOpacity;
+
+  varying float vT;
+  varying float vPhase;
+
+  void main() {
+    float flow = fract(vT - uTime * 0.38 + vPhase);
+    float pulse =
+      smoothstep(0.64, 0.89, flow) * (1.0 - smoothstep(0.89, 1.0, flow));
+    vec3 col = mix(uColor, uGlow, clamp(0.16 + pulse, 0.0, 1.0));
+    float alpha = (0.36 + 0.9 * pulse) * uOpacity;
+    gl_FragColor = vec4(col, alpha);
+    #include <colorspace_fragment>
+  }
+`;
+
+// Synapse nodes: soft glowing points, size in framebuffer pixels.
+const NODE_VERTEX = /* glsl */ `
+  attribute float aPhase;
+
+  uniform float uPointSize;
+  uniform float uTime;
+
+  varying float vTwinkle;
+
+  void main() {
+    vTwinkle = 0.58 + 0.42 * sin(uTime * 1.05 + aPhase * 6.28318);
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = uPointSize * (0.62 + 0.55 * vTwinkle);
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const NODE_FRAGMENT = /* glsl */ `
+  uniform vec3 uCore;
+  uniform vec3 uGlow;
+  uniform float uOpacity;
+
+  varying float vTwinkle;
+
+  void main() {
+    vec2 p = gl_PointCoord - 0.5;
+    float d = length(p) * 2.0;
+    float core = smoothstep(0.5, 0.0, d);
+    float halo = pow(smoothstep(1.0, 0.0, d), 2.6);
+    vec3 col = mix(uGlow, uCore, core);
+    float alpha = (core * 0.95 + halo * 0.34) * uOpacity * (0.72 + 0.28 * vTwinkle);
+    gl_FragColor = vec4(col, alpha);
+    #include <colorspace_fragment>
+  }
+`;
+
+const ARC_VERTEX = /* glsl */ `
   varying vec3 vNormal;
   varying vec3 vViewPosition;
   varying vec2 vUv;
@@ -129,10 +210,11 @@ const RING_VERTEX = /* glsl */ `
   }
 `;
 
-const RING_FRAGMENT = /* glsl */ `
+const ARC_FRAGMENT = /* glsl */ `
   uniform vec3 uColor;
   uniform vec3 uGlow;
   uniform float uTime;
+  uniform float uOpacity;
 
   varying vec3 vNormal;
   varying vec3 vViewPosition;
@@ -141,11 +223,11 @@ const RING_FRAGMENT = /* glsl */ `
   void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(vViewPosition);
-    float fres = pow(1.0 - abs(dot(N, V)), 1.5);
-    // A glint travels around the ring (uv.x is the tubular coordinate).
-    float glint = pow(0.5 + 0.5 * sin(vUv.x * 6.28318 + uTime * 0.55), 7.0);
-    vec3 col = mix(uColor, uGlow, clamp(fres * 0.55 + glint * 0.72, 0.0, 1.0));
-    gl_FragColor = vec4(col, 0.92);
+    float fres = pow(1.0 - abs(dot(N, V)), 1.6);
+    // Signal glint travelling along the arc (uv.x follows the arc).
+    float glint = pow(0.5 + 0.5 * sin(vUv.x * 6.28318 + uTime * 0.55), 10.0);
+    vec3 col = mix(uColor, uGlow, clamp(fres * 0.5 + glint * 0.9, 0.0, 1.0));
+    gl_FragColor = vec4(col, uOpacity);
     #include <colorspace_fragment>
   }
 `;
@@ -171,6 +253,10 @@ const HALO_FRAGMENT = /* glsl */ `
     #include <colorspace_fragment>
   }
 `;
+
+function fract(value: number): number {
+  return value - Math.floor(value);
+}
 
 export default function FlyingObjectLayer() {
   const enabled = useSyncExternalStore(subscribeGate, getGateSnapshot, getGateServerSnapshot);
@@ -224,6 +310,10 @@ export default function FlyingObjectLayer() {
 
       const scene = new THREE.Scene();
       const haloScene = new THREE.Scene();
+      // Root group holds core, cage and arcs so the whole object shares the
+      // pointer parallax + flight scale.
+      const root = new THREE.Group();
+      scene.add(root);
       const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1000, 1000);
       camera.position.z = 10;
 
@@ -235,31 +325,29 @@ export default function FlyingObjectLayer() {
       const currentAccent = new THREE.Color(palette.accents[0]);
       const targetAccent = new THREE.Color(palette.accents[0]);
 
-      // --- Geometries + materials (one shared body material for core + moon)
+      // --- Geometries + materials
       const geometries: ThreeTypes.BufferGeometry[] = [];
       const materials: ThreeTypes.Material[] = [];
 
-      const ico = new THREE.IcosahedronGeometry(1, 2);
-      const bodyGeo = ico.index ? ico.toNonIndexed() : ico;
-      const bodyPos = bodyGeo.attributes.position;
-      const v = new THREE.Vector3();
-      for (let i = 0; i < bodyPos.count; i++) {
-        v.fromBufferAttribute(bodyPos, i);
-        // Deterministic radial bump as a function of position, so duplicate
-        // vertices at shared corners stay welded.
+      // Core: faceted low-poly icosahedron with a gentle deterministic bump.
+      const coreBase = new THREE.IcosahedronGeometry(0.7, 2);
+      const coreGeo = coreBase.index ? coreBase.toNonIndexed() : coreBase;
+      const corePos = coreGeo.attributes.position;
+      const coreTmp = new THREE.Vector3();
+      for (let i = 0; i < corePos.count; i++) {
+        coreTmp.fromBufferAttribute(corePos, i);
         const bump =
-          Math.sin(v.x * 3.1 + 0.7) * 0.5 +
-          Math.sin(v.y * 4.3 + 1.9) * 0.3 +
-          Math.sin(v.z * 3.7 + 2.6) * 0.2;
-        const s = 1 + bump * 0.055;
-        bodyPos.setXYZ(i, v.x * s, v.y * s, v.z * s);
+          Math.sin(coreTmp.x * 4.4 + 0.7) * 0.5 +
+          Math.sin(coreTmp.y * 6.1 + 1.9) * 0.3 +
+          Math.sin(coreTmp.z * 5.3 + 2.6) * 0.2;
+        const s = 1 + bump * 0.05;
+        corePos.setXYZ(i, coreTmp.x * s, coreTmp.y * s, coreTmp.z * s);
       }
-      bodyPos.needsUpdate = true;
-      bodyGeo.computeVertexNormals();
-      geometries.push(bodyGeo);
+      corePos.needsUpdate = true;
+      coreGeo.computeVertexNormals();
+      geometries.push(coreGeo);
 
-      const moonGeo = new THREE.IcosahedronGeometry(0.115, 1);
-      const bodyMat = new THREE.ShaderMaterial({
+      const coreMat = new THREE.ShaderMaterial({
         uniforms: {
           uBase: { value: new THREE.Color(palette.objectBase) },
           uHighlight: { value: new THREE.Color(palette.objectHighlight) },
@@ -268,39 +356,201 @@ export default function FlyingObjectLayer() {
           uTime: { value: 0 },
           uAccentMix: { value: 1 },
         },
-        vertexShader: BODY_VERTEX,
-        fragmentShader: BODY_FRAGMENT,
+        vertexShader: CORE_VERTEX,
+        fragmentShader: CORE_FRAGMENT,
       });
-      geometries.push(moonGeo);
-      materials.push(bodyMat);
+      materials.push(coreMat);
+      const core = new THREE.Mesh(coreGeo, coreMat);
 
-      const body = new THREE.Mesh(bodyGeo, bodyMat);
-      const moon = new THREE.Mesh(moonGeo, bodyMat);
+      // Icosahedral synapse cage: unique vertices (12 nodes) + unique
+      // undirected edges (30 links), slightly jittered so it reads organic.
+      const ico = new THREE.IcosahedronGeometry(1, 0);
+      const icoPos = ico.attributes.position;
+      const nodeIndex = new Map<string, number>();
+      const baseNodes: ThreeTypes.Vector3[] = [];
+      const edgeKeys = new Set<string>();
+      const edgePairs: [number, number][] = [];
 
-      const ringGeo = new THREE.TorusGeometry(1.62, 0.03, 10, 128);
-      const ringMat = new THREE.ShaderMaterial({
+      for (let tri = 0; tri < icoPos.count; tri += 3) {
+        const ids: number[] = [];
+        for (let k = 0; k < 3; k++) {
+          const vi = tri + k;
+          const x = icoPos.getX(vi);
+          const y = icoPos.getY(vi);
+          const z = icoPos.getZ(vi);
+          const key = `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`;
+          let index = nodeIndex.get(key);
+          if (index === undefined) {
+            index = baseNodes.length;
+            nodeIndex.set(key, index);
+            baseNodes.push(new THREE.Vector3(x, y, z).normalize());
+          }
+          ids.push(index);
+        }
+        for (const [a, b] of [
+          [ids[0], ids[1]],
+          [ids[1], ids[2]],
+          [ids[2], ids[0]],
+        ]) {
+          const lo = Math.min(a, b);
+          const hi = Math.max(a, b);
+          const key = `${lo}-${hi}`;
+          if (!edgeKeys.has(key)) {
+            edgeKeys.add(key);
+            edgePairs.push([lo, hi]);
+          }
+        }
+      }
+      ico.dispose();
+
+      const cageNodes = baseNodes.map((node, i) => {
+        const radial =
+          1.24 * (1 + 0.055 * Math.sin(i * 2.37 + 0.8) + 0.03 * Math.cos(i * 1.41 + 0.2));
+        return node
+          .clone()
+          .multiplyScalar(radial)
+          .multiply(new THREE.Vector3(1.03, 0.98, 0.94));
+      });
+
+      const nodePositions = new Float32Array(cageNodes.length * 3);
+      const nodePhases = new Float32Array(cageNodes.length);
+      cageNodes.forEach((node, i) => {
+        nodePositions[i * 3] = node.x;
+        nodePositions[i * 3 + 1] = node.y;
+        nodePositions[i * 3 + 2] = node.z;
+        nodePhases[i] = fract(Math.sin(i * 12.9898 + 4.1414) * 43758.5453);
+      });
+
+      const nodeGeo = new THREE.BufferGeometry();
+      nodeGeo.setAttribute("position", new THREE.BufferAttribute(nodePositions, 3));
+      nodeGeo.setAttribute("aPhase", new THREE.BufferAttribute(nodePhases, 1));
+      geometries.push(nodeGeo);
+
+      const edgePositions = new Float32Array(edgePairs.length * 2 * 3);
+      const edgeT = new Float32Array(edgePairs.length * 2);
+      const edgePhases = new Float32Array(edgePairs.length * 2);
+      edgePairs.forEach(([a, b], i) => {
+        const pa = cageNodes[a];
+        const pb = cageNodes[b];
+        const base = i * 6;
+        edgePositions[base] = pa.x;
+        edgePositions[base + 1] = pa.y;
+        edgePositions[base + 2] = pa.z;
+        edgePositions[base + 3] = pb.x;
+        edgePositions[base + 4] = pb.y;
+        edgePositions[base + 5] = pb.z;
+        edgeT[i * 2] = 0;
+        edgeT[i * 2 + 1] = 1;
+        const phase = fract(Math.sin(i * 3.17 + 1.3) * 43758.5453);
+        edgePhases[i * 2] = phase;
+        edgePhases[i * 2 + 1] = phase;
+      });
+
+      const edgeGeo = new THREE.BufferGeometry();
+      edgeGeo.setAttribute("position", new THREE.BufferAttribute(edgePositions, 3));
+      edgeGeo.setAttribute("aT", new THREE.BufferAttribute(edgeT, 1));
+      edgeGeo.setAttribute("aPhase", new THREE.BufferAttribute(edgePhases, 1));
+      geometries.push(edgeGeo);
+
+      const edgeMat = new THREE.ShaderMaterial({
         uniforms: {
-          uColor: { value: new THREE.Color(palette.objectRing) },
+          uColor: { value: new THREE.Color(palette.objectArc) },
           uGlow: { value: currentAccent.clone() },
           uTime: { value: 0 },
+          uOpacity: { value: 0.72 },
         },
-        vertexShader: RING_VERTEX,
-        fragmentShader: RING_FRAGMENT,
+        vertexShader: EDGE_VERTEX,
+        fragmentShader: EDGE_FRAGMENT,
         transparent: true,
         depthWrite: false,
       });
-      geometries.push(ringGeo);
-      materials.push(ringMat);
-      const ring = new THREE.Mesh(ringGeo, ringMat);
+      materials.push(edgeMat);
+      const edges = new THREE.LineSegments(edgeGeo, edgeMat);
 
-      // The ring + moon share a tilted orbital plane around the body.
-      const orbit = new THREE.Group();
-      orbit.rotation.set(1.12, 0, -0.32);
-      orbit.add(ring, moon);
+      const nodeMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uCore: { value: currentAccent.clone() },
+          uGlow: { value: new THREE.Color(palette.objectHighlight) },
+          uOpacity: { value: 0.95 },
+          uPointSize: { value: 28 },
+          uTime: { value: 0 },
+        },
+        vertexShader: NODE_VERTEX,
+        fragmentShader: NODE_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+      });
+      materials.push(nodeMat);
+      const nodes = new THREE.Points(nodeGeo, nodeMat);
 
-      const root = new THREE.Group();
-      root.add(body, orbit);
-      scene.add(root);
+      const cageGroup = new THREE.Group();
+      cageGroup.add(edges, nodes);
+      root.add(core, cageGroup);
+
+      // Two broken signal arcs with glowing synapse tips replace the old
+      // planet ring.
+      const tipGeo = new THREE.OctahedronGeometry(0.075, 0);
+      geometries.push(tipGeo);
+      const tipMat = new THREE.MeshBasicMaterial({
+        color: currentAccent.clone(),
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      materials.push(tipMat);
+
+      const arcMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(palette.objectArc) },
+          uGlow: { value: currentAccent.clone() },
+          uTime: { value: 0 },
+          uOpacity: { value: 0.88 },
+        },
+        vertexShader: ARC_VERTEX,
+        fragmentShader: ARC_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+      });
+      materials.push(arcMat);
+
+      const arcs: Array<{
+        group: ThreeTypes.Group;
+        baseRx: number;
+        baseRy: number;
+        baseRz: number;
+        speed: number;
+        poseTilt: number;
+      }> = [];
+
+      const makeArc = (
+        radius: number,
+        tube: number,
+        arc: number,
+        baseRx: number,
+        baseRy: number,
+        baseRz: number,
+        speed: number,
+        poseTilt: number
+      ) => {
+        const group = new THREE.Group();
+        const arcGeo = new THREE.TorusGeometry(radius, tube, 6, arc > Math.PI ? 128 : 80, arc);
+        geometries.push(arcGeo);
+        group.add(new THREE.Mesh(arcGeo, arcMat));
+
+        const tipStart = new THREE.Mesh(tipGeo, tipMat);
+        tipStart.position.set(radius, 0, 0);
+        const tipEnd = new THREE.Mesh(tipGeo, tipMat);
+        tipEnd.position.set(Math.cos(arc) * radius, Math.sin(arc) * radius, 0);
+        group.add(tipStart, tipEnd);
+
+        group.rotation.set(baseRx, baseRy, baseRz);
+        root.add(group);
+        arcs.push({ group, baseRx, baseRy, baseRz, speed, poseTilt });
+      };
+
+      makeArc(1.62, 0.024, Math.PI * 1.3, 1.08, 0.15, -0.34, 0.22, 0.1);
+      makeArc(1.79, 0.017, Math.PI * 0.78, 0.66, -0.62, 0.72, -0.16, -0.12);
 
       // Halo in its own scene so it always renders *behind* the object while
       // still blending normally on both light and dark backgrounds.
@@ -325,6 +575,7 @@ export default function FlyingObjectLayer() {
       let vw = 1;
       let vh = 1;
       let basePx = 52;
+      let pixelRatio = 1;
       // Idle motion sleeps after a few seconds without input. Scrolling
       // itself keeps waking the scene; once the reader settles, the object
       // settles too (no endless auto-animation, no wasted GPU frames).
@@ -339,8 +590,8 @@ export default function FlyingObjectLayer() {
       const resize = () => {
         vw = Math.max(1, window.innerWidth);
         vh = Math.max(1, window.innerHeight);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        renderer.setPixelRatio(dpr);
+        pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+        renderer.setPixelRatio(pixelRatio);
         renderer.setSize(vw, vh, false);
         camera.left = -vw / 2;
         camera.right = vw / 2;
@@ -381,10 +632,12 @@ export default function FlyingObjectLayer() {
 
       const applyPalette = (next: ScenePalette) => {
         palette = next;
-        (bodyMat.uniforms.uBase.value as ThreeTypes.Color).set(next.objectBase);
-        (bodyMat.uniforms.uHighlight.value as ThreeTypes.Color).set(next.objectHighlight);
-        (bodyMat.uniforms.uRim.value as ThreeTypes.Color).set(next.objectRim);
-        (ringMat.uniforms.uColor.value as ThreeTypes.Color).set(next.objectRing);
+        (coreMat.uniforms.uBase.value as ThreeTypes.Color).set(next.objectBase);
+        (coreMat.uniforms.uHighlight.value as ThreeTypes.Color).set(next.objectHighlight);
+        (coreMat.uniforms.uRim.value as ThreeTypes.Color).set(next.objectRim);
+        (edgeMat.uniforms.uColor.value as ThreeTypes.Color).set(next.objectArc);
+        (arcMat.uniforms.uColor.value as ThreeTypes.Color).set(next.objectArc);
+        (nodeMat.uniforms.uGlow.value as ThreeTypes.Color).set(next.objectHighlight);
         (haloMat.uniforms.uOpacity.value as number) = next.objectHaloStrength;
         needsRender = true;
       };
@@ -463,17 +716,17 @@ export default function FlyingObjectLayer() {
 
         const strength = flight.strength * appear;
 
-        const ringRadius = 1.62 * basePx;
+        const objectRadius = 1.86 * basePx;
         const margin = 8;
         const cx = clamp(
           flight.x,
-          ringRadius + margin,
-          Math.max(ringRadius + margin, vw - ringRadius - margin)
+          objectRadius + margin,
+          Math.max(objectRadius + margin, vw - objectRadius - margin)
         );
         const cy = clamp(
           flight.y,
-          ringRadius + margin,
-          Math.max(ringRadius + margin, vh - ringRadius - margin)
+          objectRadius + margin,
+          Math.max(objectRadius + margin, vh - objectRadius - margin)
         );
 
         // Feed the shared bridge + write our own canvas opacity.
@@ -484,8 +737,9 @@ export default function FlyingObjectLayer() {
         sceneVisual.accent[1] = accentRgb[1];
         sceneVisual.accent[2] = accentRgb[2];
         const canvasOpacity = Math.round(strength * 1000) / 1000;
-        if (canvas.style.opacity !== String(canvasOpacity))
+        if (canvas.style.opacity !== String(canvasOpacity)) {
           canvas.style.opacity = String(canvasOpacity);
+        }
 
         if (strength <= 0.002) {
           if (wasVisible) {
@@ -503,15 +757,24 @@ export default function FlyingObjectLayer() {
         if (!idleActive && !needsRender) return;
 
         // --- Object pose
-        if (idleActive) body.rotation.y += dt * 0.16;
-        body.rotation.x = Math.sin(elapsed * 0.24) * 0.12 + currentPose * 0.08;
-        const moonAngle = elapsed * 0.55;
-        moon.position.set(Math.cos(moonAngle) * 1.62, Math.sin(moonAngle) * 1.62, 0);
-        orbit.rotation.set(1.12 + currentPose * 0.05, 0, -0.32 + currentPose * 0.17);
+        if (idleActive) core.rotation.y += dt * 0.12;
+        core.rotation.x = Math.sin(elapsed * 0.25) * 0.12 + currentPose * 0.08;
+        cageGroup.rotation.set(
+          Math.sin(elapsed * 0.3) * 0.09 + currentPose * 0.05,
+          -elapsed * 0.14 + currentPose * 0.12,
+          elapsed * 0.06
+        );
+        arcs.forEach((arc, i) => {
+          arc.group.rotation.set(
+            arc.baseRx + currentPose * (i === 0 ? 0.08 : -0.06) + pointerY * 0.06,
+            arc.baseRy + pointerX * 0.07,
+            arc.baseRz + elapsed * arc.speed + currentPose * arc.poseTilt
+          );
+        });
         root.rotation.set(
-          pointerY * 0.16 + Math.sin(elapsed * 0.33) * 0.045,
-          pointerX * 0.22 + Math.sin(elapsed * 0.27) * 0.06,
-          Math.sin(elapsed * 0.22) * 0.04 + currentPose * 0.07
+          pointerY * 0.14 + Math.sin(elapsed * 0.33) * 0.04,
+          pointerX * 0.2 + Math.sin(elapsed * 0.27) * 0.05,
+          Math.sin(elapsed * 0.22) * 0.035 + currentPose * 0.06
         );
 
         const scale = basePx * flight.scale * (0.96 + 0.04 * appear);
@@ -523,10 +786,16 @@ export default function FlyingObjectLayer() {
         halo.scale.setScalar(basePx * flight.scale * 3.0 * (0.85 + 0.15 * appear));
 
         // --- Uniforms
-        (bodyMat.uniforms.uTime.value as number) = elapsed;
-        (bodyMat.uniforms.uAccent.value as ThreeTypes.Color).copy(currentAccent);
-        (ringMat.uniforms.uTime.value as number) = elapsed;
-        (ringMat.uniforms.uGlow.value as ThreeTypes.Color).copy(currentAccent);
+        (coreMat.uniforms.uTime.value as number) = elapsed;
+        (coreMat.uniforms.uAccent.value as ThreeTypes.Color).copy(currentAccent);
+        (edgeMat.uniforms.uTime.value as number) = elapsed;
+        (edgeMat.uniforms.uGlow.value as ThreeTypes.Color).copy(currentAccent);
+        (nodeMat.uniforms.uTime.value as number) = elapsed;
+        (nodeMat.uniforms.uCore.value as ThreeTypes.Color).copy(currentAccent);
+        (nodeMat.uniforms.uPointSize.value as number) = basePx * pixelRatio * 0.46 * flight.scale;
+        (arcMat.uniforms.uTime.value as number) = elapsed;
+        (arcMat.uniforms.uGlow.value as ThreeTypes.Color).copy(currentAccent);
+        tipMat.color.copy(currentAccent);
         (haloMat.uniforms.uGlow.value as ThreeTypes.Color).copy(currentAccent);
         (haloMat.uniforms.uOpacity.value as number) =
           palette.objectHaloStrength * Math.min(1, strength * 1.4);

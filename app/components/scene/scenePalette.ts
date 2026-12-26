@@ -1,16 +1,16 @@
 /**
  * Shared palette for the two WebGL layers:
- *   - <ShaderBackground /> (fixed full-screen WebGL2 scene)
- *   - <FlyingObjectLayer /> (Three.js object that travels the page)
+ *   - <ShaderBackground /> (fixed full-screen WebGL2 neural nebula)
+ *   - <FlyingObjectLayer /> (Three.js neural core that travels the page)
  *
  * Keeping both in one module is what lets the background "evolve alongside"
  * the object: the object's active-project accent is fed back into the
  * background shader, and both layers switch theme from the same tokens.
  *
- * `a/b/c/d`, planets and stars are raw 0..1 floats consumed directly by the
- * background fragment shader (same convention as the original inline palette).
- * The `object*` and `accents` entries are CSS hex strings: Three converts them
- * to linear working space, and `hexToRgb` converts them for the raw shader.
+ * `a/b/c/d`, `starColor`, `networkTint` are raw 0..1 floats consumed directly
+ * by the background fragment shader. The `object*` and `accents` entries are
+ * CSS hex strings: Three converts them to linear working space, and
+ * `hexToRgb` converts them for the raw shader.
  */
 
 export type Rgb = [number, number, number];
@@ -20,22 +20,21 @@ export interface ScenePalette {
   b: Rgb; // nebula haze
   c: Rgb; // brand-blue field
   d: Rgb; // muted cyan
-  planetA: Rgb;
-  planetB: Rgb;
   starColor: Rgb;
   starIntensity: number;
-  ambientFloor: number;
-  ambientRange: number;
+  /** Base colour of the neural constellation drawn through the nebula. */
+  networkTint: Rgb;
 
-  // Flying object
+  // Flying neural core
   objectBase: string;
   objectHighlight: string;
   objectRim: string;
-  objectRing: string;
+  objectArc: string;
   objectHaloStrength: number;
 
-  // Per-project accents. The object and the background nebula/planet ring
-  // shift toward the active project's accent; index 0 is the resting accent.
+  // Per-project accents. The core, synapse nodes, edges, arcs and the
+  // background constellation shift toward the active project's accent;
+  // index 0 is the resting accent.
   accents: readonly string[];
 }
 
@@ -45,24 +44,18 @@ export const SCENE_PALETTE: { light: ScenePalette; dark: ScenePalette } = {
     b: [0.9, 0.94, 0.985], // cool haze
     c: [0.72, 0.82, 0.96], // soft brand-blue
     d: [0.42, 0.72, 0.82], // muted teal
-    // Light mode keeps the airy feel: near-white watercolor planets and faint
-    // dust-star specks, never saturated dark balls punching holes in the page.
-    planetA: [0.88, 0.92, 0.99],
-    planetB: [0.97, 0.98, 1.0],
+    // Light mode keeps the airy feel: watercolor nebula and faint dust stars.
     starColor: [0.72, 0.8, 0.92],
     starIntensity: 0.14,
-    // Lift the ambient floor so the dark side reads as pale watercolor.
-    ambientFloor: 0.86,
-    ambientRange: 0.14,
+    // Deep enough to read as a delicate constellation on paper-coloured
+    // fog without competing with body copy.
+    networkTint: [0.32, 0.47, 0.82],
 
-    // Steel-blue faceted body with an icy highlight and brand-blue rim. Dark
-    // enough to read against the paper-coloured light theme without relying
-    // on glow.
-    objectBase: "#4568a8",
-    objectHighlight: "#dbeafe",
+    objectBase: "#3f5f9e",
+    objectHighlight: "#e6f0ff",
     objectRim: "#2563eb",
-    objectRing: "#1e40af",
-    objectHaloStrength: 0.22,
+    objectArc: "#1e40af",
+    objectHaloStrength: 0.24,
 
     // Azure → teal → violet; anchored to the site's brand / medium tokens so
     // the accents never drift outside the design system.
@@ -73,20 +66,16 @@ export const SCENE_PALETTE: { light: ScenePalette; dark: ScenePalette } = {
     b: [0.06, 0.12, 0.25],
     c: [0.12, 0.32, 0.62], // brand-blue tint
     d: [0.05, 0.55, 0.65], // muted cyan
-    // Dark mode is the showcase: deep brand-blue gas giant, luminous bands.
-    planetA: [0.1, 0.24, 0.55],
-    planetB: [0.38, 0.6, 0.85],
+    // Dark mode is the showcase: luminous stars + neural field in deep blue.
     starColor: [0.92, 0.96, 1.0],
     starIntensity: 0.9,
-    // Dark theme: keep the original dramatic shading floor.
-    ambientFloor: 0.22,
-    ambientRange: 0.85,
+    networkTint: [0.34, 0.6, 0.98],
 
-    objectBase: "#24386e",
-    objectHighlight: "#a5c8ff",
+    objectBase: "#2a3c78",
+    objectHighlight: "#c7e0ff",
     objectRim: "#67e8f9",
-    objectRing: "#b4c6ff",
-    objectHaloStrength: 0.48,
+    objectArc: "#a5b4fc",
+    objectHaloStrength: 0.5,
 
     accents: ["#7fb2ff", "#5eead4", "#c4b5fd"],
   },
