@@ -79,6 +79,7 @@ Dark mode is class-based via a `.dark` class on `<html>`. `app/ThemeInitializerS
 ### Motion
 
 - **Scroll effects** — `app/components/animaiton/scroll-effects.scss`, imported once from `layout.tsx`. Uses native CSS scroll timelines (`animation-timeline: view()` / `scroll()`), so it runs off the main thread and needs no JS. Every rule sits inside **both** `@media (prefers-reduced-motion: no-preference)` and `@supports (animation-timeline: view())`; content is authored at its final state, so a browser failing either gate renders a complete, static page with no flash and no layout shift. Only `opacity`/`transform` are animated. Targets: `.section-header`, the hero wrappers, `.blog-card`, and `.blog-post-section`'s `.title` / `.about-writer` (that last class exists purely as the animation hook — don't remove it).
+- **Page entrance** — `app/template.tsx` (server component) always renders `.page-entrance` and `template.scss` plays the 0.3s fade via CSS, gated to `(pointer: fine) and (prefers-reduced-motion: no-preference)`. Next remounts templates per navigation so the animation replays; no fill mode keeps final `transform: none` so fixed descendants keep the viewport. Do **not** reintroduce a client-only conditional wrapper: swapping the wrapper in after hydration detached every section in `<main>` (and the CI mobile test caught it).
 
 ### Styling
 
@@ -109,6 +110,7 @@ TypeScript path alias `@/*` -> `./*`. Both `@/...` and relative imports appear i
 - `next` and `eslint-config-next` are pinned to `16.2.10` (exact) in `package.json`; `react` / `react-dom` are `^19.0.0`. The lockfile is the reproducible pin — prefer `npm ci` (an `npm install` rewrites lockfile entries on caret ranges).
 - Fonts: Varela Round (single 400 weight) loaded via `next/font/google` and exposed as the CSS variable `--font-varela-round`; Bricolage Grotesque (`--font-bricolage`) is the variable display face used by the hero name and project titles.
 - `three` is a runtime dependency but must stay lazily loaded: `FlyingObjectLayer` uses `await import("three")` behind the desktop/fine-pointer/no-reduced-motion gate; never import it at module scope from layout/route files or it enters the initial home/blog bundle. Scene CSS gate and scene JS gate (min-width 1024 + no-preference) must stay in sync, as do the two `data-fly-anchor` elements.
+- `Menu`'s `(max-width: 768px)` flag uses `useSyncExternalStore` with a `false` server snapshot (same shape as `useIsDarkMode`/`useIsMuted`). Don't initialize it synchronously from `window.matchMedia` during render — that hydrates a different layout at ≤768px.
 
 ## Workflow
 
