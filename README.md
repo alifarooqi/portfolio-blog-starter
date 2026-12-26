@@ -12,7 +12,7 @@ A Next.js App Router portfolio + blog starter. Animated single-page home, dynami
 ## Features
 
 - **Animated sections** powered by [motion](https://motion.dev) — staggered entrance, scroll-spy, magnetic buttons.
-- **Real-time WebGL neural scene + scroll-driven Projects** — a lazily loaded Three.js neural core (faceted synapse polyhedron + glowing nodes/links + broken signal arcs) travels from the hero to a sticky Projects stage, shifting accent and pose per project while the background neural-nebula shader reacts. No video or frame-sequence assets; mobile, reduced-motion and no-WebGL visitors get a complete stacked project list.
+- **Real-time WebGL neural scene + scroll-driven Projects** — a lazily loaded Three.js neural core (faceted synapse polyhedron + glowing nodes/links + broken signal arcs) travels from the hero to a sticky Projects stage, shifting accent and pose per project while the graph/ontology nebula shader reacts. No video or frame-sequence assets; mobile, reduced-motion and no-WebGL visitors get a complete stacked project list.
 - **Config-driven home page** — name, tagline, social, signature SVG, and metadata all live in `app/config/CommonConfig.ts`. Edit one file, the whole site updates.
 - **Blog backed by a content-addressed Medium snapshot** — `lib/medium-list.json` (index) + `lib/posts-data/<slug>.json` (per-post) are merged from the live RSS feed by a daily GitHub Action that hashes each item and only rewrites what changed. Older posts that age out of Medium's ~10-item RSS window stay in the snapshot forever.
 - **Dynamic Open Graph cards** — `app/og/route.tsx` renders a branded 1200×630 image per page and per blog post.

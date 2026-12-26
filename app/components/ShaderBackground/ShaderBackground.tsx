@@ -117,14 +117,15 @@ float segmentDist(vec2 p, vec2 a, vec2 b){
   return length(pa - ba * h);
 }
 
-// Sparse neural constellation on a jittered grid: glowing synapses with
-// directional links and light pulses travelling along them. Drawn in the
-// background over the nebula — the Three.js object is the crisp foreground
-// counterpart of this field.
+// Sparse knowledge-graph constellation on a jittered grid: concept hubs
+// (ringed nodes with label skeletons) linked to instance nodes by solid,
+// pulsed relations, and to neighbouring hubs by dashed associative links.
+// Drawn in the background over the nebula — the Three.js neural core is the
+// crisp foreground counterpart of this field.
 float neuralField(vec2 uv, float aspect, float time, float scroll){
   vec2 q = vec2(uv.x * aspect, uv.y);
   q += vec2(sin(time * 0.045) * 0.05, -scroll * 0.22);
-  float scale = 5.4;
+  float scale = 5.0;
   vec2 g = q * scale;
   vec2 id = floor(g);
   vec2 f = fract(g);
@@ -134,39 +135,115 @@ float neuralField(vec2 uv, float aspect, float time, float scroll){
     for (int i = -1; i <= 1; i++) {
       vec2 o = vec2(float(i), float(j));
       vec2 c = id + o;
-      vec2 a = o + 0.2 + 0.6 * hash22(c);
 
-      // Synapse: bright core + soft halo, slowly breathing.
-      float phase = hash21(c + 17.3);
-      float twinkle = 0.55 + 0.45 * sin(time * 0.85 + phase * 6.28318);
-      float d = length(f - a);
-      acc += smoothstep(0.13, 0.0, d) * (0.55 + 0.45 * twinkle);
-      acc += pow(smoothstep(0.34, 0.0, d), 2.4) * 0.28 * twinkle;
+      // Leave some cells empty so clusters and relations read as a graph
+      // rather than a uniform lattice.
+      float present = step(0.12, hash21(c + 2.3));
+      if (present > 0.5) {
+        // Roughly two-fifths of nodes are concept hubs; the rest are instances.
+        float isHub = step(0.58, hash21(c + 5.7));
+        vec2 rnd = hash22(c + 3.7);
+        // Hubs sit compactly near cell centres; instances roam wider.
+        vec2 local = mix(
+          0.17 + 0.66 * rnd,
+          0.5 + 0.34 * (rnd - 0.5),
+          isHub
+        );
+        vec2 a = o + local;
+        float phase = hash21(c + 17.3);
+        float d = length(f - a);
+        float twinkle = 0.58 + 0.42 * sin(time * 0.85 + phase * 6.28318);
 
-      // Link to the right neighbour. Only cells left of / current to this
-      // pixel can paint a link across it, so skip the far column.
-      if (i < 1) {
-        float er = hash21(c + vec2(7.1, 3.7));
-        if (er > 0.5) {
-          vec2 b = o + vec2(1.0, 0.0) + 0.2 + 0.6 * hash22(c + vec2(1.0, 0.0));
-          vec2 ba = b - a;
-          float h = clamp(dot(f - a, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
-          float sd = length((f - a) - ba * h);
-          float pulse = pow(0.5 + 0.5 * sin(6.28318 * (h - time * 0.16 + er * 3.1)), 9.0);
-          acc += smoothstep(0.032, 0.0, sd) * (0.2 + 0.85 * pulse);
+        // Node core + soft glow (hubs are larger).
+        acc += smoothstep(mix(0.08, 0.13, isHub), 0.0, d) * (0.55 + 0.45 * twinkle);
+        acc += pow(smoothstep(mix(0.27, 0.4, isHub), 0.0, d), 2.4) * 0.26 * twinkle;
+
+        if (isHub > 0.5) {
+          vec2 rel = f - a;
+
+          // Concept ring: thin segmented orbit around a hub.
+          float ang = atan(rel.y, rel.x);
+          float ring = smoothstep(0.022, 0.0, abs(length(rel) - 0.185));
+          float segments = step(
+            0.26,
+            fract((ang / 6.28318) * 10.0 + phase * 2.0 + time * 0.025)
+          );
+          acc += ring * segments * 0.62;
+
+          // Label skeleton under hubs: a primary pill + an optional short tag.
+          vec2 lp = rel - vec2(0.0, -0.275);
+          float len = 0.17 + 0.11 * hash21(c + 9.2);
+          float label = smoothstep(0.022, 0.0, abs(lp.y)) *
+            smoothstep(len, len - 0.035, abs(lp.x));
+          float tag = smoothstep(0.018, 0.0, abs(lp.y - 0.065)) *
+            smoothstep(len * 0.55, len * 0.55 - 0.025, abs(lp.x)) *
+            step(0.42, hash21(c + 41.0));
+          acc += (label + tag * 0.62) * 0.36;
         }
-      }
 
-      // Link to the upper neighbour.
-      if (j < 1) {
-        float eu = hash21(c + vec2(19.3, 5.9));
-        if (eu > 0.56) {
-          vec2 b = o + vec2(0.0, 1.0) + 0.2 + 0.6 * hash22(c + vec2(0.0, 1.0));
-          vec2 ba = b - a;
-          float h = clamp(dot(f - a, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
-          float sd = length((f - a) - ba * h);
-          float pulse = pow(0.5 + 0.5 * sin(6.28318 * (h - time * 0.14 + eu * 9.7)), 9.0);
-          acc += smoothstep(0.032, 0.0, sd) * (0.2 + 0.85 * pulse);
+        // Relation to the right neighbour: solid + pulsed for instance links,
+        // dashed when both ends are hubs (associative "related-to" edge).
+        if (i < 1) {
+          vec2 cr = c + vec2(1.0, 0.0);
+          float pr = step(0.12, hash21(cr + 2.3));
+          float hr = step(0.58, hash21(cr + 5.7));
+          float hubPair = isHub * hr;
+          float er = hash21(c + vec2(7.1, 3.7));
+          if (pr > 0.5 && er > mix(0.42, 0.16, hubPair)) {
+            vec2 rndR = hash22(cr + 3.7);
+            vec2 aR = o + vec2(1.0, 0.0) + mix(
+              0.17 + 0.66 * rndR,
+              0.5 + 0.34 * (rndR - 0.5),
+              hr
+            );
+            vec2 ba = aR - a;
+            float h = clamp(dot(f - a, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
+            float sd = length((f - a) - ba * h);
+            if (hubPair > 0.5) {
+              float dash = fract(h * 6.5 - time * 0.1 + phase * 3.0);
+              float dots = smoothstep(0.35, 0.42, dash) *
+                (1.0 - smoothstep(0.82, 0.9, dash));
+              acc += smoothstep(0.028, 0.0, sd) * (0.16 + 0.5 * dots);
+            } else {
+              float pulse = pow(
+                0.5 + 0.5 * sin(6.28318 * (h - time * 0.16 + er * 3.1)),
+                9.0
+              );
+              acc += smoothstep(0.032, 0.0, sd) * (0.22 + 0.9 * pulse);
+            }
+          }
+        }
+
+        // Relation to the upper neighbour, same grammar.
+        if (j < 1) {
+          vec2 cu = c + vec2(0.0, 1.0);
+          float pu = step(0.12, hash21(cu + 2.3));
+          float hu = step(0.58, hash21(cu + 5.7));
+          float hubPair = isHub * hu;
+          float eu = hash21(c + vec2(19.3, 5.9));
+          if (pu > 0.5 && eu > mix(0.46, 0.2, hubPair)) {
+            vec2 rndU = hash22(cu + 3.7);
+            vec2 aU = o + vec2(0.0, 1.0) + mix(
+              0.17 + 0.66 * rndU,
+              0.5 + 0.34 * (rndU - 0.5),
+              hu
+            );
+            vec2 ba = aU - a;
+            float h = clamp(dot(f - a, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
+            float sd = length((f - a) - ba * h);
+            if (hubPair > 0.5) {
+              float dash = fract(h * 6.5 - time * 0.09 + phase * 5.0);
+              float dots = smoothstep(0.35, 0.42, dash) *
+                (1.0 - smoothstep(0.82, 0.9, dash));
+              acc += smoothstep(0.028, 0.0, sd) * (0.16 + 0.5 * dots);
+            } else {
+              float pulse = pow(
+                0.5 + 0.5 * sin(6.28318 * (h - time * 0.14 + eu * 9.7)),
+                9.0
+              );
+              acc += smoothstep(0.032, 0.0, sd) * (0.22 + 0.9 * pulse);
+            }
+          }
         }
       }
     }
@@ -237,7 +314,7 @@ void main(){
     uObjectAccent,
     clamp(0.34 + 0.42 * uObjectStrength + 0.24 * nearCore, 0.0, 0.9)
   );
-  col = mix(col, netColor, clamp(net * (0.24 + 0.16 * nearCore), 0.0, 0.6));
+  col = mix(col, netColor, clamp(net * (0.28 + 0.15 * nearCore), 0.0, 0.65));
   col += uObjectAccent * net * nearCore * 0.1;
 
   // Subtle vignette to keep content readable.

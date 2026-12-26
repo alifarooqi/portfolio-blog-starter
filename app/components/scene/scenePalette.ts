@@ -49,7 +49,7 @@ export const SCENE_PALETTE: { light: ScenePalette; dark: ScenePalette } = {
     starIntensity: 0.14,
     // Deep enough to read as a delicate constellation on paper-coloured
     // fog without competing with body copy.
-    networkTint: [0.32, 0.47, 0.82],
+    networkTint: [0.3, 0.45, 0.8],
 
     objectBase: "#3f5f9e",
     objectHighlight: "#e6f0ff",
