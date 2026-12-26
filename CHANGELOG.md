@@ -38,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Project-row icon chips are optically centred again: the section `h3`/`h4` icon margin now applies only to a headline's direct leading `svg`, so the icon nested inside `.project-row__icon` no longer carries an unwanted right margin.
 - Page-level entrance animation (`app/template.tsx`) is now a server-rendered `.page-entrance` wrapper with a CSS keyframe animation gated to `(pointer: fine) and (prefers-reduced-motion: no-preference)`, instead of a client-only conditional `motion.div`. The old wrapper only appeared after hydration, replacing every section in `<main>` on load (detaching DOM nodes mid-interaction and restarting the fade). The permanent wrapper matches SSR/client markup, removes the flash, and keeps the same touch/reduced-motion static path.
 - Mobile Menu breakpoint is now read through `useSyncExternalStore` with a `false` server snapshot (like the theme/mute hooks), removing the hydration mismatch at ≤768px where the client's first render used the real viewport width while the server assumed desktop.
 - Horizontal page overflow on mobile/tablet: off-axis entrance transforms (slide-in presets, marquee tracks) widened the layout viewport. `html`/`body` now use `overflow-x: clip`, which does not break the Projects sticky stage.
