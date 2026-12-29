@@ -119,3 +119,4 @@ TypeScript path alias `@/*` -> `./*`. Both `@/...` and relative imports appear i
 ## Workflow
 
 - To validate local code and create a GitHub Pull Request, use the `create-pr` skill.
+- To merge upstream changes into a downstream fork (preserving git ancestry and resolving conflicts), use the `sync-downstream` skill.
